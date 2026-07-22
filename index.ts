@@ -1,17 +1,17 @@
 /**
  * Shimmer Status Extension
  *
- * Crush (charmbracelet/crush) 风格的工作状态指示：编辑器上边框左侧渲染一段
- * 「随机字符 + 渐变色彩循环」的 shimmer 动画，右侧显示 preset/provider/model:thinking。
+ * Crush (charmbracelet/crush)-style working indicator: renders a shimmer
+ * animation with random characters and cycling gradient colors on the
+ * editor's top border; the right side shows preset/provider/model:thinking.
  *
- *   左侧：▓░▒ shimmer 字符流 + 工作状态 + 计时（工作时显示）
- *   右侧：preset · provider/model:thinking
+ *   Left:  shimmer strip / gradient state text + run timer (while working)
+ *   Right: preset · provider/model:thinking
  *
- * 与 elapsed-timer / pi-spark editor 功能冲突（同为 setEditorComponent 单例槽位）：
- *   - spark.json 保持 "editor": false
- *   - 不要与 elapsed-timer.ts 同时启用
- *
- * 无开关命令：装这个扩展就是要 shimmer；不需要时在 pi 设置里禁用/卸载即可。
+ * Conflicts with elapsed-timer / pi-spark's editor feature (all compete for
+ * the setEditorComponent singleton slot):
+ *   - keep "editor": false in spark.json
+ *   - do not enable alongside elapsed-timer.ts
  */
 
 import {
@@ -22,19 +22,20 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, type EditorTheme, type TUI } from "@earendil-works/pi-tui";
 
-// ---- shimmer 参数（对齐 crush 的 internal/ui/anim） ----
+// ---- shimmer parameters (aligned with crush's internal/ui/anim) ----
 const FPS_MS = 50; // 20 fps
-const SHIMMER_WIDTH = 10; // 滚动字符数（crush 默认 10，assistant 消息用 15）
+const SHIMMER_WIDTH = 10; // cycling character count (crush default: 10, assistant messages use 15)
 const SHIMMER_CHARS = "0123456789abcdefABCDEF~!@#$£€%^&*()+=_";
-const BIRTH_SPREAD_MS = 1000; // 字符错峰出现的最大延迟（staggered entrance）
-const CHAR_FLIP_PROB = 0.15; // 每帧每个字符的随机替换概率
+const BIRTH_SPREAD_MS = 1000; // max delay for staggered character entrance
+const CHAR_FLIP_PROB = 0.15; // per-frame random replacement probability per character
 
-// 渐变色（crush 默认红→蓝，这里用更中性的青→品红；改这两个 hex 即可换配色）
+// Gradient colors (crush defaults to red→blue; here a calmer cyan→magenta).
+// Change these two hex values to restyle.
 const GRAD_A: [number, number, number] = [0x5f, 0xd7, 0xff]; // #5fd7ff
 const GRAD_B: [number, number, number] = [0xff, 0x5f, 0x87]; // #ff5f87
-const GRAD_SPEED = 0.04; // 每帧渐变相位推进量
-const GLITCH_PROB = 0.08; // 状态文字中变为随机符号的字母比例（5%-10% 取 8%）
-const GLITCH_INTERVAL_MS = 200; // glitch 字符的最短停留时间，避免闪烁过快
+const GRAD_SPEED = 0.04; // gradient phase advance per frame
+const GLITCH_PROB = 0.08; // fraction of state-text letters glitched into random symbols
+const GLITCH_INTERVAL_MS = 100; // minimum time a glitch stays, to avoid flickering too fast
 
 function lerpChannel(a: number, b: number, t: number): number {
 	return Math.round(a + (b - a) * t);
@@ -49,7 +50,7 @@ function randomChar(): string {
 	return SHIMMER_CHARS[Math.floor(Math.random() * SHIMMER_CHARS.length)]!;
 }
 
-/** 生成一帧 shimmer：每个字符按（位置 + 相位）取渐变颜色 */
+/** Build one shimmer frame: each character takes a gradient color by (position + phase). */
 function shimmerFrame(chars: string[], phase: number, gradA: [number, number, number] = GRAD_A, gradB: [number, number, number] = GRAD_B): string {
 	const parts: string[] = [];
 	for (let i = 0; i < chars.length; i++) {
@@ -67,7 +68,7 @@ function gradientColor(t: number, gradA: [number, number, number], gradB: [numbe
 	];
 }
 
-/** 状态文字的渐变跳跃：逐字上渐变波，随相位流动 */
+/** Gradient-jumping state text: per-character gradient wave flowing with the phase. */
 function gradientText(text: string, phase: number, gradA?: [number, number, number], gradB?: [number, number, number]): string {
 	return shimmerFrame([...text], phase, gradA, gradB);
 }
@@ -90,7 +91,7 @@ function formatElapsed(ms: number): string {
 	return `${seconds}s`;
 }
 
-// 同官方示例 border-status-editor.ts：左/右文本 + ─ 填充的边框行
+// Same as the official border-status-editor.ts example: left/right text with ─ fill
 function fitBorder(
 	left: string,
 	right: string,
@@ -132,10 +133,10 @@ export default function (pi: ExtensionAPI) {
 	let animStart = 0;
 	let runStart: number | null = null;
 	let stateText: string | undefined; // Thinking / Streaming / Running tools
-	let glitchedText = ""; // 当前 glitch 后的状态文字（定时刷新，避免每帧闪烁）
+	let glitchedText = ""; // current glitched state text (refreshed on an interval, not per frame)
 	let glitchSourceText: string | undefined;
 	let lastGlitchAt = 0;
-	let presetName: string | undefined; // pi-spark presets 广播的 preset 名
+	let presetName: string | undefined; // preset name broadcast by pi-spark's presets feature
 	let activeTui: TUI | undefined;
 	let unsubscribePreset: (() => void) | undefined;
 	const runningToolCallIds = new Set<string>();
@@ -153,7 +154,7 @@ export default function (pi: ExtensionAPI) {
 		birthTimes = chars.map(() => Math.random() * BIRTH_SPREAD_MS);
 		interval = setInterval(() => {
 			phase = (phase + GRAD_SPEED) % 1;
-			// 每帧随机替换部分字符（crush 的 cycling chars 效果）
+			// randomly replace some characters each frame (crush's cycling chars effect)
 			for (let i = 0; i < chars.length; i++) {
 				if (Math.random() < CHAR_FLIP_PROB) chars[i] = randomChar();
 			}
@@ -175,7 +176,7 @@ export default function (pi: ExtensionAPI) {
 		return [...text].map((c) => (c !== " " && Math.random() < GLITCH_PROB ? randomChar() : c)).join("");
 	}
 
-	/** glitch 结果缓存 GLITCH_INTERVAL_MS 毫秒，状态文字变化时立即重算 */
+	/** Cache glitch results for GLITCH_INTERVAL_MS; recompute immediately when the state text changes. */
 	function getGlitchedText(text: string): string {
 		const now = Date.now();
 		if (text !== glitchSourceText || now - lastGlitchAt >= GLITCH_INTERVAL_MS) {
@@ -201,17 +202,17 @@ export default function (pi: ExtensionAPI) {
 
 			const theme = this.ctx.ui.theme;
 
-			// 左侧：计时 + 状态文字渐变跳跃；无状态文字时用随机字符流
+			// Left: timer + gradient-jumping state text; random shimmer strip when no state text
 			const leftParts: string[] = [];
 			if (working && runStart !== null) {
-				// 静态渐变：与状态文字同色系但不流动，保持视觉层级
+				// Static gradient: same palette as the state text but not flowing, keeping visual hierarchy
 				leftParts.push(gradientText(formatClock(Date.now() - runStart), 0));
 			}
 			if (working) {
 				if (stateText) {
 					leftParts.push(gradientText(getGlitchedText(stateText), phase));
 				} else {
-					// staggered entrance：出生时间未到的字符先显示为 '.'
+					// staggered entrance: characters whose birth time has not arrived render as '.'
 					const elapsed = Date.now() - animStart;
 					const visible = chars.map((c, i) => (birthTimes[i]! <= elapsed ? c : "."));
 					leftParts.push(shimmerFrame(visible, phase));
@@ -219,7 +220,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			const left = leftParts.length > 0 ? ` ${leftParts.join(" ")} ` : "";
 
-			// 右侧：preset · provider/model:thinking（与 pi-spark/elapsed-timer 一致）
+			// Right: preset · provider/model:thinking (same as pi-spark/elapsed-timer)
 			const model = this.ctx.model
 				? `${this.ctx.model.provider}/${this.ctx.model.id}:${pi.getThinkingLevel()}`
 				: "no-model";
@@ -239,11 +240,11 @@ export default function (pi: ExtensionAPI) {
 		runningToolCallIds.clear();
 		stopWorking();
 
-		// 边框接管工作指示，隐藏内建 working 行
+		// The border takes over the working indicator; hide the built-in working line
 		ctx.ui.setWorkingVisible(false);
 		ctx.ui.setEditorComponent((tui, theme, keybindings) => new ShimmerEditor(tui, theme, keybindings, ctx));
 
-		// 兼容 pi-spark 的 presets 功能：preset 名显示在模型名前
+		// Interop with pi-spark's presets feature: show the preset name before the model
 		unsubscribePreset = pi.events.on("preset:change", (data) => {
 			presetName = typeof data === "string" && data.length > 0 ? data : undefined;
 			requestRender();
