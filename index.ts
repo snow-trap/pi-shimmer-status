@@ -11,10 +11,7 @@
  *   - spark.json 保持 "editor": false
  *   - 不要与 elapsed-timer.ts 同时启用
  *
- * Commands:
- *   /shimmer        查看当前状态
- *   /shimmer on     显示 shimmer（默认）
- *   /shimmer off    隐藏 shimmer 与计时（保留工作状态文字）
+ * 无开关命令：装这个扩展就是要 shimmer；不需要时在 pi 设置里禁用/卸载即可。
  */
 
 import {
@@ -127,7 +124,6 @@ function fitBorder(
 }
 
 export default function (pi: ExtensionAPI) {
-	let shimmerEnabled = true;
 	let working = false;
 	let interval: ReturnType<typeof setInterval> | null = null;
 	let phase = 0;
@@ -207,11 +203,11 @@ export default function (pi: ExtensionAPI) {
 
 			// 左侧：计时 + 状态文字渐变跳跃；无状态文字时用随机字符流
 			const leftParts: string[] = [];
-			if (working && shimmerEnabled && runStart !== null) {
+			if (working && runStart !== null) {
 				// 静态渐变：与状态文字同色系但不流动，保持视觉层级
 				leftParts.push(gradientText(formatClock(Date.now() - runStart), 0));
 			}
-			if (working && shimmerEnabled) {
+			if (working) {
 				if (stateText) {
 					leftParts.push(gradientText(getGlitchedText(stateText), phase));
 				} else {
@@ -220,8 +216,6 @@ export default function (pi: ExtensionAPI) {
 					const visible = chars.map((c, i) => (birthTimes[i]! <= elapsed ? c : "."));
 					leftParts.push(shimmerFrame(visible, phase));
 				}
-			} else if (working && stateText) {
-				leftParts.push(theme.fg("dim", stateText));
 			}
 			const left = leftParts.length > 0 ? ` ${leftParts.join(" ")} ` : "";
 
@@ -320,7 +314,7 @@ export default function (pi: ExtensionAPI) {
 			runStart = null;
 		}
 		stopWorking();
-		if (lastMs !== null && shimmerEnabled && ctx.mode === "tui") {
+		if (lastMs !== null && ctx.mode === "tui") {
 			ctx.ui.notify(`Worked for ${formatElapsed(lastMs)}`, "info");
 		}
 	});
@@ -330,23 +324,5 @@ export default function (pi: ExtensionAPI) {
 		activeTui = undefined;
 		unsubscribePreset?.();
 		unsubscribePreset = undefined;
-	});
-
-	pi.registerCommand("shimmer", {
-		description: "Toggle the crush-style shimmer indicator: /shimmer [on|off]",
-		handler: async (args, ctx) => {
-			const next = args.trim().toLowerCase();
-			if (!next) {
-				ctx.ui.notify(`Shimmer: ${shimmerEnabled ? "on" : "off"}`, "info");
-				return;
-			}
-			if (next !== "on" && next !== "off") {
-				ctx.ui.notify("Usage: /shimmer [on|off]", "error");
-				return;
-			}
-			shimmerEnabled = next === "on";
-			requestRender();
-			ctx.ui.notify(`Shimmer: ${next}`, "info");
-		},
 	});
 }

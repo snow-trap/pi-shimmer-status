@@ -32,9 +32,8 @@ Or add to your pi settings `packages`:
 
 ## Usage
 
-- `/shimmer` — show current state
-- `/shimmer on` — enable animation (default)
-- `/shimmer off` — static `dim` state text only
+No commands, no configuration — installing the extension enables the shimmer.
+To turn it off, disable or uninstall the extension.
 
 ## Notes
 
