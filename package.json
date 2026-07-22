@@ -1,0 +1,21 @@
+{
+  "name": "pi-shimmer-status",
+  "version": "0.1.0",
+  "description": "Crush-style shimmer & glitch working status on the pi editor border, with run timer",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/snow-trap/pi-shimmer-status.git"
+  },
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "keywords": [
+    "pi-coding-agent",
+    "pi-package",
+    "pi-extension"
+  ]
+}
