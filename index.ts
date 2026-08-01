@@ -23,7 +23,7 @@ import {
 import { truncateToWidth, visibleWidth, type EditorTheme, type TUI } from "@earendil-works/pi-tui";
 
 // ---- shimmer parameters (aligned with crush's internal/ui/anim) ----
-const FPS_MS = 50; // 20 fps
+const FPS = 20; // frames per second
 const SHIMMER_WIDTH = 10; // cycling character count (crush default: 10, assistant messages use 15)
 const SHIMMER_CHARS = "0123456789abcdefABCDEF~!@#$£€%^&*()+=_";
 const BIRTH_SPREAD_MS = 1000; // max delay for staggered character entrance
@@ -159,7 +159,7 @@ export default function (pi: ExtensionAPI) {
 				if (Math.random() < CHAR_FLIP_PROB) chars[i] = randomChar();
 			}
 			requestRender();
-		}, FPS_MS);
+		}, 1000 / FPS);
 		requestRender();
 	}
 
