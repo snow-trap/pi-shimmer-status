@@ -41,8 +41,9 @@ To turn it off, disable or uninstall the extension.
   which is a singleton slot. Do not use it together with other extensions that
   replace the editor (e.g. pi-spark's editor feature — set `"editor": false` in
   `spark.json`, or an elapsed-timer style extension).
-- Gradient endpoints follow the active pi theme (see `GRADIENT` below); the
-  theme tokens are resolved to RGB and interpolated with truecolor ANSI escapes.
+- Gradient endpoints are configurable (see `GRADIENT` below): fixed colors by
+  default, or derived from the active pi theme with `source: "theme"`. Colors
+  are interpolated with truecolor ANSI escapes.
 
 ## Tuning
 
@@ -52,7 +53,7 @@ Constants at the top of `index.ts`:
 |---|---|---|
 | `FPS_MS` | `50` | frame interval (20 fps) |
 | `SHIMMER_WIDTH` | `10` | fallback shimmer strip length |
-| `GRADIENT.source` | `"theme"` | `"theme"` derives endpoints from the active pi theme; `"fixed"` always uses `gradA`/`gradB` |
+| `GRADIENT.source` | `"fixed"` | `"fixed"` always uses `gradA`/`gradB`; `"theme"` derives endpoints from the active pi theme |
 | `GRADIENT.gradA` / `gradB` | `#5fd7ff` / `#ff5f87` | fixed gradient endpoints, also the fallback when a theme color can't be parsed |
 | `GRADIENT.tokensA` / `tokensB` | `["accent"]` / `["borderAccent", ...]` | theme color tokens for each endpoint, in order of preference |
 | `GRADIENT.minDistance` | `80` | min RGB distance between endpoints; closer B candidates are skipped (0 = always honor `tokensB[0]`) |

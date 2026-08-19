@@ -32,7 +32,7 @@ const BIRTH_SPREAD_MS = 1000; // max delay for staggered character entrance
 const CHAR_FLIP_PROB = 0.15; // per-frame random replacement probability per character
 
 // ---- gradient color configuration ----
-// source: "theme" derives endpoints from the active pi theme; "fixed" always uses gradA/gradB below.
+// source: "fixed" always uses gradA/gradB below; "theme" derives endpoints from the active pi theme.
 const GRADIENT: {
 	source: "theme" | "fixed";
 	// Used when source is "fixed", and as fallback when a theme color can't be parsed.
@@ -46,7 +46,7 @@ const GRADIENT: {
 	// B candidate is tried. Set to 0 to always honor tokensB[0].
 	minDistance: number;
 } = {
-	source: "theme",
+	source: "fixed",
 	gradA: [0x5f, 0xd7, 0xff], // #5fd7ff
 	gradB: [0xff, 0x5f, 0x87], // #ff5f87
 	tokensA: ["accent"],
