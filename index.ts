@@ -31,17 +31,28 @@ const SHIMMER_CHARS = "0123456789abcdefABCDEF~!@#$£€%^&*()+=_";
 const BIRTH_SPREAD_MS = 1000; // max delay for staggered character entrance
 const CHAR_FLIP_PROB = 0.15; // per-frame random replacement probability per character
 
-// Gradient endpoints come from the active pi theme (accent → borderAccent);
-// these two hex values are only fallbacks when a theme color can't be parsed.
-const GRAD_A: [number, number, number] = [0x5f, 0xd7, 0xff]; // #5fd7ff
-const GRAD_B: [number, number, number] = [0xff, 0x5f, 0x87]; // #ff5f87
-
-// Theme color tokens used as gradient endpoints (in order of preference).
-const GRAD_TOKENS_A: ThemeColor[] = ["accent"];
-const GRAD_TOKENS_B: ThemeColor[] = ["borderAccent", "syntaxFunction", "mdCode", "syntaxKeyword", "thinkingHigh", "warning"];
-// Minimum RGB distance between gradient endpoints; below this the gradient looks flat
-// (e.g. themes that map accent and borderAccent to the same color).
-const MIN_GRADIENT_DISTANCE = 80;
+// ---- gradient color configuration ----
+// source: "theme" derives endpoints from the active pi theme; "fixed" always uses gradA/gradB below.
+const GRADIENT: {
+	source: "theme" | "fixed";
+	// Used when source is "fixed", and as fallback when a theme color can't be parsed.
+	gradA: [number, number, number];
+	gradB: [number, number, number];
+	// Theme color tokens for each endpoint, in order of preference (only when source is "theme").
+	tokensA: ThemeColor[];
+	tokensB: ThemeColor[];
+	// Minimum RGB distance between endpoints; below this the gradient looks flat
+	// (e.g. themes that map accent and borderAccent to the same color) and the next
+	// B candidate is tried. Set to 0 to always honor tokensB[0].
+	minDistance: number;
+} = {
+	source: "theme",
+	gradA: [0x5f, 0xd7, 0xff], // #5fd7ff
+	gradB: [0xff, 0x5f, 0x87], // #ff5f87
+	tokensA: ["accent"],
+	tokensB: ["borderAccent", "syntaxFunction", "mdCode", "syntaxKeyword", "thinkingHigh", "warning"],
+	minDistance: 80,
+};
 
 function rgbDistance(a: Rgb, b: Rgb): number {
 	return Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2);
@@ -88,18 +99,19 @@ let cachedGradient: [Rgb, Rgb] | undefined;
 
 /** Gradient endpoints from the current theme (cached per Theme instance, so hot reload / theme switch applies). */
 function currentGradient(theme: Theme): [Rgb, Rgb] {
+	if (GRADIENT.source === "fixed") return [GRADIENT.gradA, GRADIENT.gradB];
 	if (theme !== cachedTheme || !cachedGradient) {
 		cachedTheme = theme;
-		const a = firstRgb(theme, GRAD_TOKENS_A) ?? GRAD_A;
+		const a = firstRgb(theme, GRADIENT.tokensA) ?? GRADIENT.gradA;
 		let b: Rgb | undefined;
-		for (const token of GRAD_TOKENS_B) {
+		for (const token of GRADIENT.tokensB) {
 			const rgb = themeColorToRgb(theme, token);
-			if (rgb && rgbDistance(a, rgb) >= MIN_GRADIENT_DISTANCE) {
+			if (rgb && rgbDistance(a, rgb) >= GRADIENT.minDistance) {
 				b = rgb;
 				break;
 			}
 		}
-		cachedGradient = [a, b ?? GRAD_B];
+		cachedGradient = [a, b ?? GRADIENT.gradB];
 	}
 	return cachedGradient;
 }
@@ -121,7 +133,7 @@ function randomChar(): string {
 }
 
 /** Build one shimmer frame: each character takes a gradient color by (position + phase). */
-function shimmerFrame(chars: string[], phase: number, gradA: [number, number, number] = GRAD_A, gradB: [number, number, number] = GRAD_B): string {
+function shimmerFrame(chars: string[], phase: number, gradA: [number, number, number] = GRADIENT.gradA, gradB: [number, number, number] = GRADIENT.gradB): string {
 	const parts: string[] = [];
 	for (let i = 0; i < chars.length; i++) {
 		const t = (i / chars.length + phase) % 1;

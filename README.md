@@ -41,7 +41,8 @@ To turn it off, disable or uninstall the extension.
   which is a singleton slot. Do not use it together with other extensions that
   replace the editor (e.g. pi-spark's editor feature — set `"editor": false` in
   `spark.json`, or an elapsed-timer style extension).
-- Animation colors use truecolor ANSI escapes and work with any pi theme.
+- Gradient endpoints follow the active pi theme (see `GRADIENT` below); the
+  theme tokens are resolved to RGB and interpolated with truecolor ANSI escapes.
 
 ## Tuning
 
@@ -51,7 +52,10 @@ Constants at the top of `index.ts`:
 |---|---|---|
 | `FPS_MS` | `50` | frame interval (20 fps) |
 | `SHIMMER_WIDTH` | `10` | fallback shimmer strip length |
-| `GRAD_A` / `GRAD_B` | `#5fd7ff` / `#ff5f87` | gradient endpoints |
+| `GRADIENT.source` | `"theme"` | `"theme"` derives endpoints from the active pi theme; `"fixed"` always uses `gradA`/`gradB` |
+| `GRADIENT.gradA` / `gradB` | `#5fd7ff` / `#ff5f87` | fixed gradient endpoints, also the fallback when a theme color can't be parsed |
+| `GRADIENT.tokensA` / `tokensB` | `["accent"]` / `["borderAccent", ...]` | theme color tokens for each endpoint, in order of preference |
+| `GRADIENT.minDistance` | `80` | min RGB distance between endpoints; closer B candidates are skipped (0 = always honor `tokensB[0]`) |
 | `GRAD_SPEED` | `0.04` | gradient phase advance per frame |
 | `GLITCH_PROB` | `0.08` | fraction of letters glitched |
 | `GLITCH_INTERVAL_MS` | `100` | min time a glitch stays |
