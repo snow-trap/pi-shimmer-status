@@ -19,6 +19,8 @@ import {
 	type ExtensionAPI,
 	type ExtensionContext,
 	type KeybindingsManager,
+	type Theme,
+	type ThemeColor,
 } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, type EditorTheme, type TUI } from "@earendil-works/pi-tui";
 
@@ -29,10 +31,78 @@ const SHIMMER_CHARS = "0123456789abcdefABCDEF~!@#$£€%^&*()+=_";
 const BIRTH_SPREAD_MS = 1000; // max delay for staggered character entrance
 const CHAR_FLIP_PROB = 0.15; // per-frame random replacement probability per character
 
-// Gradient colors (crush defaults to red→blue; here a calmer cyan→magenta).
-// Change these two hex values to restyle.
+// Gradient endpoints come from the active pi theme (accent → borderAccent);
+// these two hex values are only fallbacks when a theme color can't be parsed.
 const GRAD_A: [number, number, number] = [0x5f, 0xd7, 0xff]; // #5fd7ff
 const GRAD_B: [number, number, number] = [0xff, 0x5f, 0x87]; // #ff5f87
+
+// Theme color tokens used as gradient endpoints (in order of preference).
+const GRAD_TOKENS_A: ThemeColor[] = ["accent"];
+const GRAD_TOKENS_B: ThemeColor[] = ["borderAccent", "syntaxFunction", "mdCode", "syntaxKeyword", "thinkingHigh", "warning"];
+// Minimum RGB distance between gradient endpoints; below this the gradient looks flat
+// (e.g. themes that map accent and borderAccent to the same color).
+const MIN_GRADIENT_DISTANCE = 80;
+
+function rgbDistance(a: Rgb, b: Rgb): number {
+	return Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2);
+}
+
+// xterm 256-color palette (indices 16-231: 6x6x6 cube; 232-255: grayscale ramp)
+const CUBE_STEPS = [0, 95, 135, 175, 215, 255];
+function color256ToRgb(n: number): [number, number, number] | undefined {
+	if (n < 16) return undefined; // system colors depend on the terminal palette
+	if (n <= 231) {
+		const i = n - 16;
+		return [CUBE_STEPS[Math.floor(i / 36)]!, CUBE_STEPS[Math.floor((i % 36) / 6)]!, CUBE_STEPS[i % 6]!];
+	}
+	const v = 8 + (n - 232) * 10;
+	return [v, v, v];
+}
+
+/** Parse a theme fg ANSI sequence (truecolor or 256-color) into RGB. */
+function themeColorToRgb(theme: Theme, color: ThemeColor): [number, number, number] | undefined {
+	let ansi: string;
+	try {
+		ansi = theme.getFgAnsi(color);
+	} catch {
+		return undefined;
+	}
+	let m = /\x1b\[38;2;(\d+);(\d+);(\d+)m/.exec(ansi);
+	if (m) return [Number(m[1]), Number(m[2]), Number(m[3])];
+	m = /\x1b\[38;5;(\d+)m/.exec(ansi);
+	if (m) return color256ToRgb(Number(m[1]));
+	return undefined; // e.g. \x1b[39m (terminal default)
+}
+
+function firstRgb(theme: Theme, tokens: ThemeColor[]): [number, number, number] | undefined {
+	for (const t of tokens) {
+		const rgb = themeColorToRgb(theme, t);
+		if (rgb) return rgb;
+	}
+	return undefined;
+}
+
+type Rgb = [number, number, number];
+let cachedTheme: Theme | undefined;
+let cachedGradient: [Rgb, Rgb] | undefined;
+
+/** Gradient endpoints from the current theme (cached per Theme instance, so hot reload / theme switch applies). */
+function currentGradient(theme: Theme): [Rgb, Rgb] {
+	if (theme !== cachedTheme || !cachedGradient) {
+		cachedTheme = theme;
+		const a = firstRgb(theme, GRAD_TOKENS_A) ?? GRAD_A;
+		let b: Rgb | undefined;
+		for (const token of GRAD_TOKENS_B) {
+			const rgb = themeColorToRgb(theme, token);
+			if (rgb && rgbDistance(a, rgb) >= MIN_GRADIENT_DISTANCE) {
+				b = rgb;
+				break;
+			}
+		}
+		cachedGradient = [a, b ?? GRAD_B];
+	}
+	return cachedGradient;
+}
 const GRAD_SPEED = 0.04; // gradient phase advance per frame
 const GLITCH_PROB = 0.08; // fraction of state-text letters glitched into random symbols
 const GLITCH_INTERVAL_MS = 100; // minimum time a glitch stays, to avoid flickering too fast
@@ -201,21 +271,22 @@ export default function (pi: ExtensionAPI) {
 			if (lines.length < 2) return lines;
 
 			const theme = this.ctx.ui.theme;
+			const [gradA, gradB] = currentGradient(theme);
 
 			// Left: timer + gradient-jumping state text; random shimmer strip when no state text
 			const leftParts: string[] = [];
 			if (working && runStart !== null) {
 				// Static gradient: same palette as the state text but not flowing, keeping visual hierarchy
-				leftParts.push(gradientText(formatClock(Date.now() - runStart), 0));
+				leftParts.push(gradientText(formatClock(Date.now() - runStart), 0, gradA, gradB));
 			}
 			if (working) {
 				if (stateText) {
-					leftParts.push(gradientText(getGlitchedText(stateText), phase));
+					leftParts.push(gradientText(getGlitchedText(stateText), phase, gradA, gradB));
 				} else {
 					// staggered entrance: characters whose birth time has not arrived render as '.'
 					const elapsed = Date.now() - animStart;
 					const visible = chars.map((c, i) => (birthTimes[i]! <= elapsed ? c : "."));
-					leftParts.push(shimmerFrame(visible, phase));
+					leftParts.push(shimmerFrame(visible, phase, gradA, gradB));
 				}
 			}
 			const left = leftParts.length > 0 ? ` ${leftParts.join(" ")} ` : "";
