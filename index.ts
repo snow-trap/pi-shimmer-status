@@ -248,6 +248,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			requestRender();
 		}, 1000 / FPS);
+		interval.unref?.();
 		requestRender();
 	}
 
@@ -278,8 +279,11 @@ export default function (pi: ExtensionAPI) {
 		syncTicking();
 	}
 
+	/** Only letters and digits glitch: markers such as "◆" stay readable. */
 	function randomCharGlitch(text: string): string {
-		return [...text].map((c) => (c !== " " && Math.random() < GLITCH_PROB ? randomChar() : c)).join("");
+		return [...text]
+			.map((c) => (/[\p{L}\p{N}]/u.test(c) && Math.random() < GLITCH_PROB ? randomChar() : c))
+			.join("");
 	}
 
 	/** Cache glitch results for GLITCH_INTERVAL_MS; recompute immediately when the state text changes. */
@@ -497,7 +501,11 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_shutdown", async () => {
+		// Clear the background line first: stopWorking() re-evaluates the ticking
+		// condition, which would keep the interval of a dead module alive.
+		rexStatus = undefined;
 		stopWorking();
+		stopTicking();
 		activeTui = undefined;
 		unsubscribePreset?.();
 		unsubscribePreset = undefined;
