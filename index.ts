@@ -214,10 +214,21 @@ export default function (pi: ExtensionAPI) {
 	let birthTimes: number[] = [];
 	let animStart = 0;
 	let runStart: number | null = null;
+	let requestStart: number | undefined;
+	let firstDelta: number | undefined;
+	let ttftMs: number | undefined;
+	let totalOutputTokens = 0;
+	let totalStreamMs = 0;
 	let stateText: string | undefined; // Thinking / Streaming / Running tools
 	let glitchedText = ""; // current glitched state text (refreshed on an interval, not per frame)
 	let glitchSourceText: string | undefined;
 	let lastGlitchAt = 0;
+	// Background work reported by other extensions (rex-panes subagents and jobs)
+	let rexStatus: string | undefined;
+	let rexGlitchedText = "";
+	let rexGlitchSourceText: string | undefined;
+	let rexLastGlitchAt = 0;
+	let unsubscribeRex: (() => void) | undefined;
 	let presetName: string | undefined; // preset name broadcast by pi-spark's presets feature
 	let activeTui: TUI | undefined;
 	let unsubscribePreset: (() => void) | undefined;
@@ -227,13 +238,8 @@ export default function (pi: ExtensionAPI) {
 		activeTui?.requestRender();
 	}
 
-	function startWorking() {
+	function startTicking() {
 		if (interval) return;
-		working = true;
-		animStart = Date.now();
-		phase = 0;
-		chars = Array.from({ length: SHIMMER_WIDTH }, randomChar);
-		birthTimes = chars.map(() => Math.random() * BIRTH_SPREAD_MS);
 		interval = setInterval(() => {
 			phase = (phase + GRAD_SPEED) % 1;
 			// randomly replace some characters each frame (crush's cycling chars effect)
@@ -245,13 +251,31 @@ export default function (pi: ExtensionAPI) {
 		requestRender();
 	}
 
+	function stopTicking() {
+		if (!interval) return;
+		clearInterval(interval);
+		interval = null;
+		requestRender();
+	}
+
+	/** The border animates while the agent works or while background work is alive. */
+	function syncTicking() {
+		if (working || rexStatus) startTicking();
+		else stopTicking();
+	}
+
+	function startWorking() {
+		working = true;
+		animStart = Date.now();
+		phase = 0;
+		chars = Array.from({ length: SHIMMER_WIDTH }, randomChar);
+		birthTimes = chars.map(() => Math.random() * BIRTH_SPREAD_MS);
+		syncTicking();
+	}
+
 	function stopWorking() {
 		working = false;
-		if (interval) {
-			clearInterval(interval);
-			interval = null;
-		}
-		requestRender();
+		syncTicking();
 	}
 
 	function randomCharGlitch(text: string): string {
@@ -267,6 +291,17 @@ export default function (pi: ExtensionAPI) {
 			lastGlitchAt = now;
 		}
 		return glitchedText;
+	}
+
+	/** Same effect for the background-work line, with its own cache slot. */
+	function getGlitchedRexText(text: string): string {
+		const now = Date.now();
+		if (text !== rexGlitchSourceText || now - rexLastGlitchAt >= GLITCH_INTERVAL_MS) {
+			rexGlitchSourceText = text;
+			rexGlitchedText = randomCharGlitch(text);
+			rexLastGlitchAt = now;
+		}
+		return rexGlitchedText;
 	}
 
 	class ShimmerEditor extends CustomEditor {
@@ -301,6 +336,9 @@ export default function (pi: ExtensionAPI) {
 					leftParts.push(shimmerFrame(visible, phase, gradA, gradB));
 				}
 			}
+			if (rexStatus) {
+				leftParts.push(gradientText(getGlitchedRexText(`◆ ${rexStatus}`), phase, gradA, gradB));
+			}
 			const left = leftParts.length > 0 ? ` ${leftParts.join(" ")} ` : "";
 
 			// Right: preset · provider/model:thinking (same as pi-spark/elapsed-timer)
@@ -318,8 +356,12 @@ export default function (pi: ExtensionAPI) {
 		if (ctx.mode !== "tui") return;
 
 		runStart = null;
+		requestStart = firstDelta = ttftMs = undefined;
+		totalOutputTokens = 0;
+		totalStreamMs = 0;
 		stateText = undefined;
 		presetName = undefined;
+		rexStatus = undefined;
 		runningToolCallIds.clear();
 		stopWorking();
 
@@ -328,8 +370,18 @@ export default function (pi: ExtensionAPI) {
 		ctx.ui.setEditorComponent((tui, theme, keybindings) => new ShimmerEditor(tui, theme, keybindings, ctx));
 
 		// Interop with pi-spark's presets feature: show the preset name before the model
+		unsubscribePreset?.();
 		unsubscribePreset = pi.events.on("preset:change", (data) => {
 			presetName = typeof data === "string" && data.length > 0 ? data : undefined;
+			requestRender();
+		});
+
+		// rex-panes publishes what is running in the background; it animates here
+		// even while the agent itself is idle.
+		unsubscribeRex?.();
+		unsubscribeRex = pi.events.on("rex:status", (data) => {
+			rexStatus = typeof data === "string" && data.length > 0 ? data : undefined;
+			syncTicking();
 			requestRender();
 		});
 	});
@@ -337,13 +389,44 @@ export default function (pi: ExtensionAPI) {
 	pi.on("agent_start", async () => {
 		runningToolCallIds.clear();
 		stateText = undefined;
-		if (runStart === null) runStart = Date.now();
+		if (runStart === null) {
+			runStart = Date.now();
+			ttftMs = undefined;
+			totalOutputTokens = 0;
+			totalStreamMs = 0;
+		}
 		startWorking();
 	});
 
+	function startRequest() {
+		requestStart = performance.now();
+		firstDelta = undefined;
+	}
+
+	// Fall back to turn start for providers without a request hook.
+	pi.on("turn_start", startRequest);
+	pi.on("before_provider_request", startRequest);
+
+	pi.on("message_end", ({ message }) => {
+		if (message.role !== "assistant" || firstDelta === undefined) return;
+		const ms = performance.now() - firstDelta;
+		if (message.usage.output > 0 && ms > 0) {
+			totalOutputTokens += message.usage.output;
+			totalStreamMs += ms;
+		}
+	});
+
 	pi.on("message_update", async (event) => {
+		const chunk = event.assistantMessageEvent;
+		if (firstDelta === undefined && (chunk.type === "thinking_delta" || chunk.type === "text_delta" || chunk.type === "toolcall_delta") && chunk.delta.length > 0) {
+			firstDelta = performance.now();
+			if (ttftMs === undefined && requestStart !== undefined) {
+				ttftMs = firstDelta - requestStart;
+			}
+		}
 		if (!working || runningToolCallIds.size > 0) return;
-		switch (event.assistantMessageEvent.type) {
+		const prevStateText = stateText;
+		switch (chunk.type) {
 			case "thinking_start":
 			case "thinking_delta":
 			case "thinking_end":
@@ -362,7 +445,7 @@ export default function (pi: ExtensionAPI) {
 			default:
 				stateText = undefined;
 		}
-		requestRender();
+		if (stateText !== prevStateText) requestRender();
 	});
 
 	pi.on("tool_execution_start", async (event) => {
@@ -399,8 +482,18 @@ export default function (pi: ExtensionAPI) {
 		}
 		stopWorking();
 		if (lastMs !== null && ctx.mode === "tui") {
-			ctx.ui.notify(`Worked for ${formatElapsed(lastMs)}`, "info");
+			const parts = [`Worked for ${formatElapsed(lastMs)}`];
+			if (ttftMs !== undefined) {
+				parts.push(`TTFT ${(ttftMs / 1000).toFixed(2)}s`);
+			}
+			if (totalStreamMs > 0 && totalOutputTokens > 0) {
+				parts.push(`TPS ${(totalOutputTokens / (totalStreamMs / 1000)).toFixed(1)}`);
+			}
+			ctx.ui.notify(parts.join(" · "), "info");
 		}
+		requestStart = firstDelta = ttftMs = undefined;
+		totalOutputTokens = 0;
+		totalStreamMs = 0;
 	});
 
 	pi.on("session_shutdown", async () => {
@@ -408,5 +501,7 @@ export default function (pi: ExtensionAPI) {
 		activeTui = undefined;
 		unsubscribePreset?.();
 		unsubscribePreset = undefined;
+		unsubscribeRex?.();
+		unsubscribeRex = undefined;
 	});
 }
